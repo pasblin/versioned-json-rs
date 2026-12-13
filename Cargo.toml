@@ -1,6 +1,6 @@
 [package]
 name = "versioned-json"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Lifecycle toolkit for versioned JSON documents: version detection, migrations, field deprecations, version retirement and pluggable validators."

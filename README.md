@@ -273,7 +273,7 @@ minor releases (the enums and structs are `#[non_exhaustive]`). The constants li
 | `UNKNOWN_VERSION`            | error in `ProcessError`      | The version value is not valid, or is not registered                 |
 | `FUTURE_VERSION`             | error in `ProcessError`      | The version is newer than the latest one                             |
 | `UNSUPPORTED_LEGACY_VERSION` | error in `ProcessError`      | The version is older than `min_supported_version` (retired)          |
-| `MIGRATION_FAILED`           | error in `ProcessError`      | A migration step returned an error; `meta.cause` carries its message |
+| `MIGRATION_FAILED`           | error in `ProcessError`      | A migration step returned an error; `meta.cause` carries its message (cut at 10,000 characters) |
 | `MIGRATION_OUTPUT_INVALID`   | error in `ProcessError`      | The migrated document failed the latest schema; always first         |
 | `VALIDATION_FAILED`          | `ProcessError::code()`, issue | Umbrella code of a failed run; also a validator that rejected without issues, and a `process_into` type mismatch |
 | `DEPRECATED_FIELD`           | warning                      | A deprecated field is present                                        |

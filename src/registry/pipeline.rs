@@ -250,13 +250,25 @@ pub(super) fn migration_failure<V: Version>(error: &MigrateError<V>) -> Issue {
         )
         .with_meta_entry("from", from.to_json())
         .with_meta_entry("to", to.to_json())
-        .with_meta_entry("cause", source.to_string()),
+        .with_meta_entry("cause", capped_cause(&source.to_string())),
         // The registry checks the chain when it is built, so gaps and backwards requests
         // cannot happen here; report them instead of panicking.
         other => Issue::error(
             other.code(),
             format!("Internal invariant violated: {other}."),
         ),
+    }
+}
+
+/// The longest `meta.cause` kept, in characters, so a migration that puts the document in its
+/// error message cannot make every failed result unbounded.
+const MAX_CAUSE_CHARS: usize = 10_000;
+
+/// `cause` cut to [`MAX_CAUSE_CHARS`] characters, with `…` appended when it was cut.
+fn capped_cause(cause: &str) -> String {
+    match cause.char_indices().nth(MAX_CAUSE_CHARS) {
+        Some((cut, _)) => format!("{}…", cause.get(..cut).unwrap_or(cause)),
+        None => cause.to_owned(),
     }
 }
 
