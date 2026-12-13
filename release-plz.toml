@@ -1,0 +1,18 @@
+# release-plz configuration: https://release-plz.dev/docs/config
+#
+# The release workflow (.github/workflows/release.yml) stays inert until the
+# repository variable RELEASE_PLZ_ENABLED is set to "true". See CONTRIBUTING.md.
+
+[workspace]
+# Publish only when the release PR is merged, never on an ordinary push to main.
+release_always = false
+# Check the public API for breaking changes with cargo-semver-checks before
+# proposing a version. With no publish_features set, every non-internal feature
+# is checked, so the optional adapters are covered too.
+semver_check = true
+# Label the release PR so it is easy to find and filter.
+pr_labels = ["release"]
+
+[changelog]
+# Never drop a breaking change from the changelog, whatever the commit parsers say.
+protect_breaking_commits = true
