@@ -205,7 +205,7 @@ fn quiet_suppresses_warnings_and_meta_on_success() {
 
     assert_eq!(out.exit, Exit::Success);
     assert_eq!(out.stderr, "");
-    assert!(!out.stdout.is_empty());
+    assert_ne!(out.stdout, "");
 }
 
 #[test]

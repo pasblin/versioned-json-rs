@@ -297,7 +297,7 @@ fn returns_the_document_unchanged_when_it_is_already_at_latest() {
     let input = json!({ "version": 3, "title": "t", "tags": [], "status": "published" });
     let processed = registry().process(input.clone()).unwrap();
     assert_eq!(processed.data, input);
-    assert!(processed.meta.applied_migrations.is_empty());
+    assert_eq!(processed.meta.applied_migrations, []);
 }
 
 #[test]

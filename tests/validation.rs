@@ -77,7 +77,7 @@ fn assert_validator_contract(validator: &dyn Validator, valid: &[Value], invalid
         // Must not panic, and the outcome must respect the same rules.
         let outcome = validator.validate(&input);
         if let Err(errors) = &outcome.result {
-            assert!(!errors.is_empty());
+            assert_ne!(*errors, []);
             assert!(errors.iter().all(|e| e.severity == Severity::Error));
         }
         assert!(
@@ -109,7 +109,7 @@ fn from_fn_wraps_a_function_into_a_validator() {
 
     let ok = validator.validate(&json!(42));
     assert_eq!(ok.result, Ok(json!(42)));
-    assert!(ok.warnings.is_empty());
+    assert_eq!(ok.warnings, []);
 
     let err = validator.validate(&json!("nope"));
     let errors = err.result.unwrap_err();
@@ -311,7 +311,7 @@ fn serde_validator_returns_the_reserialized_data_with_defaults_applied() {
             "items": [{ "sub": { "flag": true } }],
         }))
     );
-    assert!(outcome.warnings.is_empty());
+    assert_eq!(outcome.warnings, []);
 }
 
 #[test]
@@ -809,7 +809,7 @@ mod garde {
                 "items": [{ "name": "a", "qty": 1 }],
             }))
         );
-        assert!(outcome.warnings.is_empty());
+        assert_eq!(outcome.warnings, []);
     }
 
     #[test]
