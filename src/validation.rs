@@ -4,6 +4,8 @@
 //! [`Validation`]: the normalized document plus warnings, or errors plus warnings.
 
 mod fn_validator;
+#[cfg(feature = "garde")]
+mod garde_validator;
 mod issue_path;
 #[cfg(feature = "jsonschema")]
 mod json_schema;
@@ -16,6 +18,9 @@ use serde_json::Value;
 use crate::Issue;
 
 pub use fn_validator::{FnValidator, from_fn};
+#[cfg(feature = "garde")]
+#[cfg_attr(docsrs, doc(cfg(feature = "garde")))]
+pub use garde_validator::{GARDE_INVALID, GardeValidator};
 #[cfg(feature = "jsonschema")]
 #[cfg_attr(docsrs, doc(cfg(feature = "jsonschema")))]
 pub use json_schema::{

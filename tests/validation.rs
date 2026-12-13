@@ -582,3 +582,215 @@ mod json_schema {
         assert!(format!("{:?}", validator()).contains("JsonSchemaValidator"));
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// GardeValidator
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(feature = "garde")]
+mod garde {
+    use super::assert_validator_contract;
+    use serde::{Deserialize, Serialize};
+    use serde_json::json;
+    use versioned_json::validation::{GARDE_INVALID, GardeValidator, SERDE_INVALID};
+    use versioned_json::{Severity, Validator};
+
+    #[derive(Debug, Serialize, Deserialize, garde::Validate)]
+    struct Item {
+        #[garde(length(min = 1))]
+        name: String,
+        #[garde(range(min = 0, max = 10))]
+        qty: u8,
+    }
+
+    #[derive(Debug, Serialize, Deserialize, garde::Validate)]
+    struct Order {
+        #[garde(length(min = 3))]
+        title: String,
+        #[serde(default = "default_status")]
+        #[garde(skip)]
+        status: String,
+        #[garde(dive)]
+        items: Vec<Item>,
+    }
+
+    fn default_status() -> String {
+        "draft".to_owned()
+    }
+
+    fn validator() -> GardeValidator<Order> {
+        GardeValidator::new()
+    }
+
+    fn valid_order() -> serde_json::Value {
+        json!({ "title": "abc", "items": [{ "name": "a", "qty": 1 }] })
+    }
+
+    #[test]
+    fn garde_validator_satisfies_the_contract() {
+        assert_validator_contract(
+            &validator(),
+            &[
+                valid_order(),
+                json!({ "title": "long title", "status": "sent", "items": [] }),
+            ],
+            &[
+                json!(null),
+                json!({}),
+                json!([]),
+                json!({ "title": "ab", "items": [] }),
+                json!({ "title": "abc", "items": [{ "name": "", "qty": 1 }] }),
+                json!({ "title": "abc", "items": [{ "name": "a", "qty": 300 }] }),
+            ],
+        );
+    }
+
+    #[test]
+    fn garde_validator_reports_every_rule_violation_at_once() {
+        let errors = validator()
+            .validate(&json!({
+                "title": "ab",
+                "items": [
+                    { "name": "ok", "qty": 1 },
+                    { "name": "", "qty": 11 },
+                ],
+            }))
+            .result
+            .unwrap_err();
+        let mut paths: Vec<&str> = errors.iter().map(|e| e.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["items[1].name", "items[1].qty", "title"]);
+        assert!(errors.iter().all(|e| e.severity == Severity::Error));
+        assert!(errors.iter().all(|e| e.code == GARDE_INVALID));
+        assert!(errors.iter().all(|e| !e.message.is_empty()));
+    }
+
+    #[test]
+    fn garde_validator_uses_the_garde_message() {
+        let errors = validator()
+            .validate(&json!({ "title": "ab", "items": [] }))
+            .result
+            .unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "title");
+        assert_eq!(errors[0].message, "length is lower than 3");
+    }
+
+    #[test]
+    fn garde_validator_reports_a_structural_failure_as_one_serde_issue() {
+        // `qty` has the wrong type AND `title` would break a rule: serde fails first, alone.
+        let errors = validator()
+            .validate(&json!({
+                "title": "ab",
+                "items": [{ "name": "a", "qty": "many" }],
+            }))
+            .result
+            .unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].code, SERDE_INVALID);
+        assert_eq!(errors[0].path, "items[0].qty");
+        assert_eq!(errors[0].severity, Severity::Error);
+    }
+
+    #[test]
+    fn garde_validator_reports_a_missing_field_as_a_serde_issue() {
+        let errors = validator()
+            .validate(&json!({ "title": "abc" }))
+            .result
+            .unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].code, SERDE_INVALID);
+    }
+
+    #[test]
+    fn garde_codes_are_documented_and_stable() {
+        assert_eq!(GARDE_INVALID, "GARDE_INVALID");
+        assert_eq!(SERDE_INVALID, "SERDE_INVALID");
+    }
+
+    #[test]
+    fn garde_validator_returns_the_reserialized_data_with_defaults_applied() {
+        let outcome = validator().validate(&valid_order());
+        assert_eq!(
+            outcome.result,
+            Ok(json!({
+                "title": "abc",
+                "status": "draft",
+                "items": [{ "name": "a", "qty": 1 }],
+            }))
+        );
+        assert!(outcome.warnings.is_empty());
+    }
+
+    #[test]
+    fn garde_validator_renders_a_rule_violation_at_the_document_root_as_an_empty_path() {
+        #[derive(Serialize, Deserialize, garde::Validate)]
+        #[garde(transparent)]
+        struct Name(#[garde(length(min = 2))] String);
+
+        let errors = GardeValidator::<Name>::new()
+            .validate(&json!("a"))
+            .result
+            .unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "");
+    }
+
+    #[test]
+    fn garde_validator_renders_map_keys_and_top_level_sequence_indices() {
+        #[derive(Serialize, Deserialize, garde::Validate)]
+        struct Catalog {
+            #[garde(dive)]
+            by_name: std::collections::BTreeMap<String, Item>,
+        }
+
+        let errors = GardeValidator::<Catalog>::new()
+            .validate(&json!({
+                "by_name": { "a": { "name": "x", "qty": 1 }, "b": { "name": "", "qty": 1 } },
+            }))
+            .result
+            .unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "by_name.b.name");
+
+        let errors = GardeValidator::<Vec<Item>>::new()
+            .validate(&json!([{ "name": "a", "qty": 1 }, { "name": "", "qty": 1 }]))
+            .result
+            .unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "[1].name");
+    }
+
+    #[test]
+    fn garde_validator_is_send_sync_copy_and_debug_for_any_type() {
+        fn assert_traits<V: Validator + Copy + Clone + Default + std::fmt::Debug>() {}
+        fn assert_send_sync<V: Send + Sync + Copy + std::fmt::Debug>(_: &V) {}
+        assert_traits::<GardeValidator<Order>>();
+        assert_send_sync(&GardeValidator::<std::rc::Rc<u8>>::default());
+        assert!(format!("{:?}", validator()).contains("GardeValidator"));
+    }
+
+    #[test]
+    fn garde_validator_works_boxed_for_an_external_user_type() {
+        // What a user of the crate writes: derive serde and garde, hand the validator over.
+        #[derive(Deserialize, Serialize, garde::Validate)]
+        struct Signup {
+            #[garde(length(min = 3, max = 16))]
+            username: String,
+            #[garde(range(min = 18))]
+            age: u8,
+        }
+
+        let boxed: Box<dyn Validator> = Box::new(GardeValidator::<Signup>::new());
+        assert!(
+            boxed
+                .validate(&json!({ "username": "ada", "age": 36 }))
+                .is_valid()
+        );
+        let errors = boxed
+            .validate(&json!({ "username": "al", "age": 12 }))
+            .result
+            .unwrap_err();
+        assert_eq!(errors.len(), 2);
+    }
+}
