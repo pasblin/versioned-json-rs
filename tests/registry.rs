@@ -647,6 +647,32 @@ fn caps_a_long_migration_failure_cause() {
     assert_eq!(cause, format!("{}…", "x".repeat(10_000)));
 }
 
+fn failure_cause(message: String) -> String {
+    let registry = Registry::builder()
+        .schema(pass_through(1))
+        .schema(pass_through(2))
+        .migration(Migration::new(1, 2, move |_| Err(message.clone().into())))
+        .build()
+        .unwrap();
+    let error = process_err(&registry, json!({ "version": 1 }));
+    meta_of(&error.errors[0])["cause"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn keeps_a_migration_failure_cause_of_exactly_the_cap() {
+    let at_cap = "x".repeat(10_000);
+    assert_eq!(failure_cause(at_cap.clone()), at_cap);
+}
+
+#[test]
+fn caps_a_multibyte_migration_failure_cause_by_characters() {
+    let cause = failure_cause("é".repeat(15_000));
+    assert_eq!(cause, format!("{}…", "é".repeat(10_000)));
+}
+
 #[test]
 fn reports_a_validation_failure_even_when_a_validator_returns_no_errors() {
     let registry = Registry::builder()
