@@ -1,0 +1,28 @@
+# Rust build output
+/target
+
+# Coverage output
+lcov.info
+*.profraw
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Planning docs (ODD)
+odd/
+
+# gentle-ai / Agent Teams Lite
+.atl/
+
+# CodeGraph index
+.codegraph/
+
+# Claude Code local files
+.claude/
+CLAUDE.local.md
+
+# Engram per-directory config
+.engram/

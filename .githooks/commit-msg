@@ -1,0 +1,27 @@
+#!/bin/sh
+# Versioned commit-msg hook: enforces Conventional Commits
+# (https://www.conventionalcommits.org). Enable once per clone with:
+#   git config core.hooksPath .githooks
+set -eu
+
+subject=$(head -n 1 "$1")
+
+case "$subject" in
+  "Merge "* | "Revert "* | "fixup! "* | "squash! "*) exit 0 ;;
+esac
+
+types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+pattern="^($types)(\([a-z0-9._/-]+\))?!?: [^ ].*"
+
+if ! printf '%s\n' "$subject" | grep -Eq "$pattern"; then
+  echo "commit-msg: the subject must follow Conventional Commits," >&2
+  echo "  e.g. 'feat(registry): add the process pipeline'" >&2
+  echo "  allowed types: $types" >&2
+  echo "  got: $subject" >&2
+  exit 1
+fi
+
+if [ "${#subject}" -gt 100 ]; then
+  echo "commit-msg: the subject is longer than 100 characters (${#subject})." >&2
+  exit 1
+fi

@@ -1,0 +1,48 @@
+[package]
+name = "versioned-json"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Lifecycle toolkit for versioned JSON documents: version detection, migrations, field deprecations, version retirement and pluggable validators."
+license = "MIT"
+authors = ["pasblin"]
+readme = "README.md"
+repository = "https://github.com/pasblin/versioned-json-rs"
+keywords = ["json", "migration", "versioning", "schema", "deprecation"]
+categories = ["encoding", "config", "data-structures"]
+include = ["/src/**/*.rs", "/tests/**", "/Cargo.toml", "/README.md", "/CHANGELOG.md", "/LICENSE"]
+
+[features]
+default = []
+## Command-line front end: `cli::run(&registry, args)` for your own binary.
+cli = []
+## JSON Schema validators through the `jsonschema` crate.
+jsonschema = ["dep:jsonschema"]
+## `Version` implementation for `semver::Version`.
+semver = ["dep:semver"]
+
+[dependencies]
+jsonschema = { version = "0.66.0", default-features = false, optional = true }
+semver = { version = "1.0.28", optional = true }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde_path_to_error = "0.1.20"
+thiserror = "2.0.21"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints.rust]
+missing_docs = "warn"
+unreachable_pub = "warn"
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# No panics in library code. Tests may use them (see clippy.toml).
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+unwrap_used = "deny"

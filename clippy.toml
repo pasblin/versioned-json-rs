@@ -1,0 +1,5 @@
+# Library code must not panic (see [lints.clippy] in Cargo.toml); tests may.
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true
