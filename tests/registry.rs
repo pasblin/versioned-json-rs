@@ -1317,6 +1317,13 @@ fn blames_the_input_when_strict_source_is_off_and_the_source_schema_rejects_it()
 
     assert_eq!(codes_of(&error.errors), ["BAD_SOURCE"]);
     assert_eq!(error.errors[0].stage, Some(Stage::Source));
+    // The chain did run, so the metadata is complete.
+    assert_eq!(error.meta.detected_version, Some(1));
+    assert_eq!(error.meta.target_version, Some(2));
+    assert_eq!(
+        error.meta.applied_migrations.as_deref(),
+        Some([AppliedMigration::new(1, 2)].as_slice())
+    );
     let produced: Vec<(&str, Option<Stage>)> = error
         .warnings
         .iter()
