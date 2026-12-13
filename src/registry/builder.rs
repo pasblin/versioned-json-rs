@@ -79,7 +79,8 @@ impl<V: Version> RegistryBuilder<V> {
     }
 
     /// Sets the version assumed for documents without a detectable version. Without it, such
-    /// documents are rejected with `MISSING_VERSION`.
+    /// documents are rejected with `MISSING_VERSION`. It must be registered and not newer than
+    /// the latest version (checked by [`build`](Self::build)).
     pub fn assume_version(mut self, version: V) -> Self {
         self.assume_version = Some(version);
         self
@@ -149,10 +150,11 @@ impl<V: Version> RegistryBuilder<V> {
     /// # Errors
     ///
     /// Returns a [`RegistryError`] when no schema is registered, two schemas or two migrations
-    /// share a version, the latest or the minimum supported version has no schema, the minimum
-    /// supported version is newer than the latest, a migration does not move forward, or the
-    /// migrations do not form a contiguous chain from the minimum supported version to the
-    /// latest one.
+    /// share a version, the latest, minimum supported or assumed version has no schema, the
+    /// minimum supported or assumed version is newer than the latest, a migration does not move
+    /// forward, or the migrations do not form a contiguous chain from the minimum supported
+    /// version to the latest one. An assumed version older than the minimum supported version
+    /// is accepted: it retires unversioned documents.
     pub fn build(self) -> Result<Registry<V>, RegistryError> {
         let mut schemas = BTreeMap::new();
         for schema in self.schemas {
@@ -195,6 +197,20 @@ impl<V: Version> RegistryBuilder<V> {
                 min_supported: min_supported_version.to_string(),
                 latest: latest.to_string(),
             });
+        }
+
+        if let Some(assumed) = &self.assume_version {
+            if *assumed != latest && !schemas.contains_key(assumed) {
+                return Err(RegistryError::AssumedVersionNotRegistered {
+                    version: assumed.to_string(),
+                });
+            }
+            if *assumed > latest {
+                return Err(RegistryError::AssumedVersionAboveLatest {
+                    assumed: assumed.to_string(),
+                    latest: latest.to_string(),
+                });
+            }
         }
 
         let migrator = Migrator::new(self.migrations)?;

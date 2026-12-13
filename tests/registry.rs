@@ -904,3 +904,44 @@ fn tags_validator_warnings_with_the_stage_that_produced_them() {
     assert_eq!(stage_of("SOFT_V1"), Some(Some(Stage::Source)));
     assert_eq!(stage_of("SOFT_V3"), Some(Some(Stage::Migrated)));
 }
+
+// ---------------------------------------------------------------------------
+// Assumed version checks (fixes a TS gap: an unregistered or future assumed version made every
+// unversioned document fail at runtime)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rejects_an_assumed_version_without_schema() {
+    let error = builder().assume_version(99).build().unwrap_err();
+    assert_eq!(
+        error,
+        RegistryError::AssumedVersionNotRegistered {
+            version: "99".to_owned()
+        }
+    );
+    assert_eq!(error.code(), codes::INVALID_REGISTRY);
+}
+
+#[test]
+fn rejects_an_assumed_version_newer_than_latest() {
+    let error = builder().latest(2).assume_version(3).build().unwrap_err();
+    assert_eq!(
+        error,
+        RegistryError::AssumedVersionAboveLatest {
+            assumed: "3".to_owned(),
+            latest: "2".to_owned()
+        }
+    );
+}
+
+#[test]
+fn accepts_an_assumed_version_below_the_minimum_supported_version() {
+    // Retiring the assumed version is legitimate: unversioned documents are then rejected.
+    let registry = builder()
+        .min_supported_version(2)
+        .assume_version(1)
+        .build()
+        .unwrap();
+    let error = process_err(&registry, json!({ "title": "t" }));
+    assert_eq!(codes_of(&error.errors), [codes::UNSUPPORTED_LEGACY_VERSION]);
+}

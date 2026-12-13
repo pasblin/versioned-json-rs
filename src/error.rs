@@ -52,6 +52,22 @@ pub enum RegistryError {
         latest: String,
     },
 
+    /// The assumed version has no schema.
+    #[error("assumed version {version} has no registered schema")]
+    AssumedVersionNotRegistered {
+        /// The configured assumed version.
+        version: String,
+    },
+
+    /// The assumed version is newer than the latest version.
+    #[error("assumed version {assumed} cannot be greater than latest version {latest}")]
+    AssumedVersionAboveLatest {
+        /// The configured assumed version.
+        assumed: String,
+        /// The configured latest version.
+        latest: String,
+    },
+
     /// Two migrations start from the same version.
     #[error("duplicate migration starting from version {from}")]
     DuplicateMigration {
