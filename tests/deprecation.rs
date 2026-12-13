@@ -469,21 +469,21 @@ fn nested_wildcards_expand_in_document_order() {
 #[test]
 fn returns_no_hits_when_a_segment_does_not_match() {
     let doc = walk_doc();
-    assert!(hits(&doc, "items[99].sub.flag").is_empty());
-    assert!(hits(&doc, "does.not.exist").is_empty());
-    assert!(hits(&doc, "label[*]").is_empty()); // not an array
+    assert_eq!(hits(&doc, "items[99].sub.flag"), []);
+    assert_eq!(hits(&doc, "does.not.exist"), []);
+    assert_eq!(hits(&doc, "label[*]"), []); // not an array
 }
 
 #[test]
 fn key_segments_skip_null_and_arrays() {
-    assert!(hits(&json!({ "a": null }), "a.b").is_empty());
-    assert!(hits(&json!({ "a": [1, 2] }), "a.b").is_empty());
+    assert_eq!(hits(&json!({ "a": null }), "a.b"), []);
+    assert_eq!(hits(&json!({ "a": [1, 2] }), "a.b"), []);
 }
 
 #[test]
 fn index_segments_skip_non_arrays() {
-    assert!(hits(&json!({ "foo": { "0": "x" } }), "foo[0]").is_empty());
-    assert!(hits(&json!({ "foo": null }), "foo[0]").is_empty());
+    assert_eq!(hits(&json!({ "foo": { "0": "x" } }), "foo[0]"), []);
+    assert_eq!(hits(&json!({ "foo": null }), "foo[0]"), []);
 }
 
 #[test]
@@ -536,7 +536,7 @@ fn quoted_keys_address_keys_that_the_bare_syntax_cannot() {
     // A quoted key that needs no quoting renders bare, with the usual dot joining.
     assert_eq!(found("[\"x\"]"), [("x".to_owned(), json!(7))]);
     // A quoted key is a key, never a wildcard.
-    assert!(hits(&json!({ "a": [1, 2] }), "a[\"*\"]").is_empty());
+    assert_eq!(hits(&json!({ "a": [1, 2] }), "a[\"*\"]"), []);
 }
 
 #[test]
@@ -585,9 +585,9 @@ fn rendered_hit_paths_never_put_a_dot_before_a_quoted_key_or_an_index() {
 #[test]
 fn a_wildcard_matches_arrays_only() {
     let doc = json!({ "a": { "0": 1, "1": 2 }, "b": "text", "c": null });
-    assert!(hits(&doc, "a[*]").is_empty());
-    assert!(hits(&doc, "b[*]").is_empty());
-    assert!(hits(&doc, "c[*]").is_empty());
+    assert_eq!(hits(&doc, "a[*]"), []);
+    assert_eq!(hits(&doc, "b[*]"), []);
+    assert_eq!(hits(&doc, "c[*]"), []);
 }
 
 #[test]
@@ -655,13 +655,19 @@ fn a_deprecated_field_exposes_what_it_was_built_with() {
 #[test]
 fn no_deprecated_fields_yield_no_warnings() {
     let none: [DeprecatedField<u64>; 0] = [];
-    assert!(collect_deprecation_warnings(&json!({ "any": "thing" }), &none).is_empty());
+    assert_eq!(
+        collect_deprecation_warnings(&json!({ "any": "thing" }), &none),
+        []
+    );
 }
 
 #[test]
 fn no_warnings_when_no_deprecated_field_is_present() {
     let fields = [field("oldField", 2_u64)];
-    assert!(collect_deprecation_warnings(&json!({ "other": 1 }), &fields).is_empty());
+    assert_eq!(
+        collect_deprecation_warnings(&json!({ "other": 1 }), &fields),
+        []
+    );
 }
 
 #[test]

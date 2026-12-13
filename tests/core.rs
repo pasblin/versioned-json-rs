@@ -211,7 +211,7 @@ fn validation_results_carry_data_or_errors_plus_warnings() {
     let failed = Validation::invalid(vec![Issue::error("HARD", "Broken.")]);
     assert!(!failed.is_valid());
     assert_eq!(failed.result.as_ref().unwrap_err().len(), 1);
-    assert!(failed.warnings.is_empty());
+    assert_eq!(failed.warnings, []);
 }
 
 /// Contract every `Version` implementation must honour: `from_json` reads back what `to_json`

@@ -297,7 +297,7 @@ fn migrates_v1_to_v4_with_explicit_defaults_applied_at_every_step() {
         result.meta.applied_migrations,
         vec![step(1, 2), step(2, 3), step(3, 4)]
     );
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.warnings, []);
 
     assert_eq!(result.data["version"], json!(4));
     assert_eq!(result.data["notes"], json!("NONE"));
@@ -353,7 +353,7 @@ fn migrates_v2_to_v4_preserving_v2_only_fields() {
         .map(|applied| applied.to)
         .collect();
     assert_eq!(targets, vec![3, 4]);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.warnings, []);
 }
 
 #[test]
@@ -448,10 +448,10 @@ fn migrated_v3_data_keeps_the_deprecated_fields() {
 fn returns_identity_meta_when_the_input_is_already_at_the_latest_version() {
     let result = processed(&recipe_registry(), fixture("v4.json"));
 
-    assert!(result.meta.applied_migrations.is_empty());
+    assert_eq!(result.meta.applied_migrations, []);
     assert_eq!(result.meta.detected_version, 4);
     assert_eq!(result.meta.target_version, 4);
-    assert!(result.warnings.is_empty());
+    assert_eq!(result.warnings, []);
     assert_eq!(result.data, fixture("v4.json"));
 }
 

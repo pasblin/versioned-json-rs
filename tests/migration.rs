@@ -170,7 +170,7 @@ fn migrate_returns_the_input_unchanged_for_the_same_version() {
         .migrate(json!({ "foo": 1 }), &2, &2)
         .expect("same version");
     assert_eq!(out.data, json!({ "foo": 1 }));
-    assert!(out.applied.is_empty());
+    assert_eq!(out.applied, []);
 }
 
 #[test]
