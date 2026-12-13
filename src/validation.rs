@@ -3,9 +3,25 @@
 //! A [`Validator`] checks a raw JSON document against the shape of one version and returns a
 //! [`Validation`]: the normalized document plus warnings, or errors plus warnings.
 
+mod fn_validator;
+mod issue_path;
+#[cfg(feature = "jsonschema")]
+mod json_schema;
+mod serde_validator;
+
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::Issue;
+
+pub use fn_validator::{FnValidator, from_fn};
+#[cfg(feature = "jsonschema")]
+#[cfg_attr(docsrs, doc(cfg(feature = "jsonschema")))]
+pub use json_schema::{
+    InvalidSchemaError, JSONSCHEMA_INVALID, JSONSCHEMA_PREFIX, JsonSchemaValidator,
+};
+pub use serde_validator::{SERDE_INVALID, SerdeValidator};
 
 /// Validates raw JSON documents of one version.
 ///
@@ -39,6 +55,24 @@ use crate::Issue;
 pub trait Validator: Send + Sync {
     /// Validates `input`.
     fn validate(&self, input: &Value) -> Validation;
+}
+
+impl<T: Validator + ?Sized> Validator for Box<T> {
+    fn validate(&self, input: &Value) -> Validation {
+        (**self).validate(input)
+    }
+}
+
+impl<T: Validator + ?Sized> Validator for Arc<T> {
+    fn validate(&self, input: &Value) -> Validation {
+        (**self).validate(input)
+    }
+}
+
+impl<T: Validator + ?Sized> Validator for &T {
+    fn validate(&self, input: &Value) -> Validation {
+        (**self).validate(input)
+    }
 }
 
 /// Result of [`Validator::validate`].
