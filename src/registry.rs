@@ -125,13 +125,13 @@ impl<V: Version> Registry<V> {
     pub fn process(&self, input: Value) -> Result<Processed<V>, ProcessError<V>> {
         let detected = self
             .read_version(&input)
-            .map_err(|issue| ProcessError::new(vec![issue], Vec::new(), PartialMeta::default()))?;
+            .map_err(|issue| ProcessError::new(vec![*issue], Vec::new(), PartialMeta::default()))?;
         let source = self.gate_version(&detected).map_err(|issue| {
             let meta = PartialMeta {
                 detected_version: Some(detected.clone()),
                 ..PartialMeta::default()
             };
-            ProcessError::new(vec![issue], Vec::new(), meta)
+            ProcessError::new(vec![*issue], Vec::new(), meta)
         })?;
         let target = self.latest().clone();
         let source_is_latest = detected == target;

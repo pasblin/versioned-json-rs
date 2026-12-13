@@ -10,15 +10,17 @@ use crate::{Issue, Schema, Stage, Validation, Version, codes};
 impl<V: Version> Registry<V> {
     /// Step 1: detect the version, with the resolver, else the version field, else the assumed
     /// version.
-    pub(super) fn read_version(&self, input: &Value) -> Result<V, Issue> {
+    pub(super) fn read_version(&self, input: &Value) -> Result<V, Box<Issue>> {
         if let Some(resolve) = &self.resolve_version {
             return match resolve(input) {
                 Some(raw) => V::from_json(&raw).ok_or_else(|| {
-                    Issue::error(
-                        codes::UNKNOWN_VERSION,
-                        format!("resolve_version returned an unsupported value: {raw}."),
+                    Box::new(
+                        Issue::error(
+                            codes::UNKNOWN_VERSION,
+                            format!("resolve_version returned an unsupported value: {raw}."),
+                        )
+                        .with_meta_entry("rawValue", raw),
                     )
-                    .with_meta_entry("rawValue", raw)
                 }),
                 None => self.assumed_version_or(|| {
                     Issue::error(
@@ -48,36 +50,42 @@ impl<V: Version> Registry<V> {
             });
         };
         V::from_json(raw).ok_or_else(|| {
-            Issue::error(
-                codes::UNKNOWN_VERSION,
-                format!("Field \"{field}\" carries an unsupported value: {raw}."),
+            Box::new(
+                Issue::error(
+                    codes::UNKNOWN_VERSION,
+                    format!("Field \"{field}\" carries an unsupported value: {raw}."),
+                )
+                .with_meta_entry("versionField", field)
+                .with_meta_entry("rawValue", raw.clone()),
             )
-            .with_meta_entry("versionField", field)
-            .with_meta_entry("rawValue", raw.clone())
         })
     }
 
-    fn assumed_version_or(&self, missing: impl FnOnce() -> Issue) -> Result<V, Issue> {
-        self.assume_version.clone().ok_or_else(missing)
+    fn assumed_version_or(&self, missing: impl FnOnce() -> Issue) -> Result<V, Box<Issue>> {
+        self.assume_version
+            .clone()
+            .ok_or_else(|| Box::new(missing()))
     }
 
     /// Step 2: reject future, retired and unregistered versions; return the source schema.
-    pub(super) fn gate_version(&self, detected: &V) -> Result<&Schema<V>, Issue> {
+    pub(super) fn gate_version(&self, detected: &V) -> Result<&Schema<V>, Box<Issue>> {
         let latest = self.latest();
         if detected > latest {
-            return Err(Issue::error(
-                codes::FUTURE_VERSION,
-                format!(
-                    "Detected version {detected} is newer than the latest supported version \
+            return Err(Box::new(
+                Issue::error(
+                    codes::FUTURE_VERSION,
+                    format!(
+                        "Detected version {detected} is newer than the latest supported version \
                      {latest}."
-                ),
-            )
-            .with_meta_entry("detectedVersion", detected.to_json())
-            .with_meta_entry("latestVersion", latest.to_json()));
+                    ),
+                )
+                .with_meta_entry("detectedVersion", detected.to_json())
+                .with_meta_entry("latestVersion", latest.to_json()),
+            ));
         }
         let min_supported = &self.min_supported_version;
         if detected < min_supported {
-            return Err(Issue::error(
+            return Err(Box::new(Issue::error(
                 codes::UNSUPPORTED_LEGACY_VERSION,
                 format!(
                     "Detected version {detected} has been retired; minimum supported version is \
@@ -85,14 +93,16 @@ impl<V: Version> Registry<V> {
                 ),
             )
             .with_meta_entry("detectedVersion", detected.to_json())
-            .with_meta_entry("minSupportedVersion", min_supported.to_json()));
+            .with_meta_entry("minSupportedVersion", min_supported.to_json())));
         }
         self.schema(detected).ok_or_else(|| {
-            Issue::error(
-                codes::UNKNOWN_VERSION,
-                format!("Detected version {detected} is not registered."),
+            Box::new(
+                Issue::error(
+                    codes::UNKNOWN_VERSION,
+                    format!("Detected version {detected} is not registered."),
+                )
+                .with_meta_entry("detectedVersion", detected.to_json()),
             )
-            .with_meta_entry("detectedVersion", detected.to_json())
         })
     }
 
