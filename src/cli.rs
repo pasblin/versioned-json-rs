@@ -117,7 +117,7 @@ impl From<Exit> for ExitCode {
 ///     Ok(cli::run(&registry, std::env::args_os().skip(1)))
 /// }
 /// ```
-#[must_use]
+#[must_use = "return the exit code from `main` so the process reports the outcome"]
 pub fn run<V, I, A>(registry: &Registry<V>, args: I) -> ExitCode
 where
     V: Version,
