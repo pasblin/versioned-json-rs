@@ -10,24 +10,33 @@ readme = "README.md"
 repository = "https://github.com/pasblin/versioned-json-rs"
 keywords = ["json", "migration", "versioning", "schema", "deprecation"]
 categories = ["encoding", "config", "data-structures"]
-include = ["/src/**/*.rs", "/tests/**", "/Cargo.toml", "/README.md", "/CHANGELOG.md", "/LICENSE"]
+include = ["/src/**/*.rs", "/tests/**", "/examples/**", "/Cargo.toml", "/README.md", "/CHANGELOG.md", "/LICENSE"]
 
 [features]
 default = []
 ## Command-line front end: `cli::run(&registry, args)` for your own binary.
-cli = []
+cli = ["preserve_order"]
+## `GardeValidator<T>`: serde structure checks plus `garde` rules, reporting every issue.
+garde = ["dep:garde"]
 ## JSON Schema validators through the `jsonschema` crate.
 jsonschema = ["dep:jsonschema"]
+## Keep JSON object keys in document order (enables `serde_json/preserve_order`).
+preserve_order = ["serde_json/preserve_order"]
 ## `Version` implementation for `semver::Version`.
 semver = ["dep:semver"]
 
 [dependencies]
+garde = { version = "0.22.1", optional = true, default-features = false }
 jsonschema = { version = "0.66.0", default-features = false, optional = true }
 semver = { version = "1.0.28", optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 serde_path_to_error = "0.1.20"
 thiserror = "2.0.21"
+
+[[example]]
+name = "upgrade"
+required-features = ["cli"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -48,4 +57,5 @@ panic = "deny"
 unwrap_used = "deny"
 
 [dev-dependencies]
+garde = { version = "0.22.1", features = ["derive"] }
 proptest = "1.11.0"
