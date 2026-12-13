@@ -170,24 +170,29 @@ of each version check it (a `version: u64` field is the minimum; a literal check
 
 | Step | What happens                                                                            | Failure code                                           |
 | ---- | --------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| 1    | Detect the version: `resolve_version`, else the version field, else `assume_version`    | `MISSING_VERSION`, `UNKNOWN_VERSION`                   |
-| 2    | Gate the version: newer than latest, retired, or not registered                         | `FUTURE_VERSION`, `UNSUPPORTED_LEGACY_VERSION`, `UNKNOWN_VERSION` |
+| 1    | Detect the version (`resolve_version`, else the version field, else `assume_version`) and gate it: newer than latest, retired, or not registered | `MISSING_VERSION`, `UNKNOWN_VERSION`, `FUTURE_VERSION`, `UNSUPPORTED_LEGACY_VERSION` |
+| 2    | Report the deprecated fields of the source schema found in the **raw** input             | warnings `DEPRECATED_FIELD`, stage `source`            |
 | 3    | Validate the input against its own schema (`strict_source`, on by default)              | validator codes, stage `source`                        |
-| 4    | Report the deprecated fields of the source schema, when the source is not the latest    | warnings `DEPRECATED_FIELD`                            |
-| 5    | Run the migration chain up to the latest version                                        | `MIGRATION_FAILED`                                     |
-| 6    | Validate the result against the latest schema                                           | validator codes, stage `migrated`, after `MIGRATION_OUTPUT_INVALID` |
-| 7    | Call `on_migration` for each applied step, then report the deprecated fields of the latest schema | warnings `DEPRECATED_FIELD`                  |
+| 4    | Run the migration chain up to the latest version, then call `on_migration` for each applied step | `MIGRATION_FAILED`                            |
+| 5    | When migrations ran, check that the migrated output declares the latest version         | `MIGRATION_OUTPUT_INVALID`, stage `migrated`           |
+| 6    | When migrations ran, report the deprecated fields of the latest schema found in the **raw** migrated output | warnings `DEPRECATED_FIELD`, stage `migrated` |
+| 7    | Validate the result against the latest schema                                           | validator codes, stage `migrated`, after `MIGRATION_OUTPUT_INVALID` |
 
 Details worth knowing:
 
 - A document that is already at the latest version is validated **once**, so a validator warning
-  is not reported twice.
+  is not reported twice, and only the source walk of step 2 reports its deprecated fields.
+- Deprecated fields are looked up in data no validator has touched, so a default that a validator
+  fills in never raises a deprecation warning. The latest walk skips the paths the source walk
+  already reported, so a field deprecated in both schemas is reported once.
 - Deprecation warnings never block. A document can be deprecated *and* invalid, and the error
-  keeps the warnings collected before the failure.
+  keeps every warning produced before the failure. Warnings come back in the order they were
+  produced: source deprecations, source validator warnings, latest deprecations, latest validator
+  warnings.
 - The registry is checked when it is built (`Registry::builder()...build()`): duplicate schemas or
-  migrations, a missing schema for `latest`, `min_supported_version` or `assume_version`, a
-  migration that does not move forward, or a gap in the chain are a [`RegistryError`], never a
-  runtime surprise.
+  migrations, a missing schema for `latest`, `min_supported_version`, `assume_version` or either
+  end of a migration, a migration that does not move forward, or a gap in the chain are a
+  [`RegistryError`], never a runtime surprise.
 
 [`RegistryError`]: https://docs.rs/versioned-json/latest/versioned_json/enum.RegistryError.html
 
@@ -239,6 +244,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Tightening a schema between versions is migration work, not schema work (project policy 3).
+
+Two more checks keep the blame where it belongs:
+
+- **Migrations stamp the version.** The pipeline never bumps the version for you. After the chain,
+  the migrated output must declare the latest version where the input's version was read
+  (`resolve_version`, else the version field; `assume_version` never applies here). Otherwise the
+  only error is `MIGRATION_OUTPUT_INVALID` with `meta` `{ "expected": <latest>, "actual": <value
+  or null> }`, and latest validation does not run.
+- **A lenient run can still blame the input.** With `strict_source(false)` the input is not
+  validated up front. When the migrated output then fails, the raw input is validated against its
+  source schema: if it fails too, you get those `source`-stage errors (the input was bad) instead
+  of `MIGRATION_OUTPUT_INVALID`.
 
 [`Stage`]: https://docs.rs/versioned-json/latest/versioned_json/enum.Stage.html
 
@@ -486,11 +503,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-- `on_migration` fires once per applied step, in order, only after the whole chain succeeded and
-  the migrated document passed validation. It is not called when the document is already at the
-  latest version.
-- `on_deprecation` fires once per warning, both for the source schema walk and for the latest
-  schema walk.
+- `on_migration` fires once per applied step, in order, as soon as the whole chain succeeded, even
+  when the migrated output then fails the version check or latest validation, so it always matches
+  `applied_migrations`. It is not called when no step ran.
+- `on_deprecation` fires once per reported warning, as soon as each walk finds it, whatever the
+  outcome of the run. A path the source walk reported is not reported again by the latest walk.
 - Hooks are plain `Fn + Send + Sync` closures that return nothing. A panic inside a hook is not
   caught.
 
@@ -499,7 +516,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 A [`Validator`] checks one raw `serde_json::Value` against the shape of one version and returns a
 `Validation`: the normalized data plus warnings, or errors plus warnings. Validators must be pure.
 A validator may normalize the document (for example fill in serde defaults), and the pipeline
-continues with the data it returns.
+continues with the data it returns. Deprecated fields are looked up before validation, so such
+defaults never raise deprecation warnings.
 
 | Validator             | Feature      | Reports                     | Codes                  | Normalizes the data                   |
 | --------------------- | ------------ | --------------------------- | ---------------------- | ------------------------------------- |
@@ -508,8 +526,10 @@ continues with the data it returns.
 | `GardeValidator<T>`   | `garde`      | structure fail-fast, then **every** rule violation | `SERDE_INVALID`, `GARDE_INVALID` | yes: `T` serialized back |
 | `from_fn(\|doc\| ..)`   | none         | whatever you return         | yours                  | yours                                 |
 
-Every issue has a `path` in the crate's format. Pick fail-fast serde for the simplest setup, and
-JSON Schema or `garde` when users must see all their mistakes at once.
+Every issue has a `path` in the crate's format (see [Deprecation path syntax](#deprecation-path-syntax)
+for how keys are rendered). The one exception is a `garde` rule violation: `garde` 0.22 does not
+expose path segments, so its paths come from `garde` and never quote a key. Pick fail-fast serde
+for the simplest setup, and JSON Schema or `garde` when users must see all their mistakes at once.
 
 ### Serde types
 
@@ -683,10 +703,21 @@ intentionally tiny, and it is checked when you build the `DeprecatedField` (an i
 | `tags[0]`                   | The first element of the `tags` array                          |
 | `items[*].sub.flag`         | The `sub.flag` key on every element of `items`                 |
 | `parents[*].children[*].id` | A wildcard at every array level, most useful for legacy renames |
+| `["a.b"]`, `meta["*"]`      | A quoted key: a JSON string literal in brackets addresses any key, even one with `.`, `[`, `]`, `"`, a lone `*` or surrounding spaces |
 
 No other operators exist: no slices, no regex, no conditional selectors. If you need more, build
 the list of `DeprecatedField`s dynamically. A field that is absent, or a path that does not fit
-the document, simply produces no warning.
+the document, simply produces no warning; a key present with `null` counts as present, and `[*]`
+only matches arrays.
+
+These are rejected with a `PathError`: a key glued to `]` (`a[0]b`, write `a[0].b`), a bare key
+with leading or trailing whitespace (`" items"`, `items[*]. name`), and a bare `*` (`*`, `a.*.b`;
+write `[*]` for every array element or `["*"]` for the literal key).
+
+Concrete paths in warnings and validator issues use the same notation: a key is quoted as
+`["…"]` (JSON-escaped) only when it is empty, equals `*`, contains `.`, `[`, `]` or `"`, or has
+leading or trailing whitespace; indices render as `[n]`. Every other path reads as above, for
+example `items[0].sub.flag`.
 
 ### What a deprecation warning looks like at runtime
 
@@ -730,8 +761,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `plannedRemovalVersion`, `replacement` and `reason` appear in `meta` and in the message only when
-set. The registry uses the same function: the warnings in `Processed::warnings` have this shape
-(registry-produced warnings are not stamped with a `stage`).
+set. The registry uses the same function: the warnings in `Processed::warnings` have this shape,
+plus the `stage` of the walk that found them (`source` for the source schema's fields, `migrated`
+for the latest schema's).
 
 ## Command-line upgrader
 
@@ -852,10 +884,6 @@ The Rust crate follows the same lifecycle, codes, issue shape and path grammar; 
 suite in `tests/conformance.rs` ports the TypeScript recipe integration tests and fixtures. These
 are the intentional differences:
 
-- **Validate once.** A strict run of a document that is already at the latest version validates it
-  once. The TypeScript library validates it twice, so validator warnings appear twice there.
-- **The assumed version is checked at build time.** `assume_version` must be registered and not
-  newer than the latest version, or `build()` returns a `RegistryError`.
 - **Rust-shaped API.** A `Registry::builder()` instead of an options object; versions are a trait
   (`Version`, ordered by `Ord`) instead of a comparator; documents are `serde_json::Value`;
   `process` returns a `Result`; `process_into` returns your typed result.

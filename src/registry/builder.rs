@@ -129,8 +129,9 @@ impl<V: Version> RegistryBuilder<V> {
         self
     }
 
-    /// Calls `hook` once per applied migration step, in order, after the whole chain succeeded
-    /// and the migrated document passed validation. It is not called when no migration runs.
+    /// Calls `hook` once per applied migration step, in order, as soon as the whole chain
+    /// succeeded, even when the migrated output then fails the version check or validation, so
+    /// it always matches the applied migrations. It is not called when no migration runs.
     pub fn on_migration(
         mut self,
         hook: impl Fn(&AppliedMigration<V>) + Send + Sync + 'static,
@@ -139,7 +140,8 @@ impl<V: Version> RegistryBuilder<V> {
         self
     }
 
-    /// Calls `hook` once per deprecation warning, from both the source and the latest schema.
+    /// Calls `hook` once per reported deprecation warning, as soon as it is found, from both the
+    /// source and the latest schema walk, whatever the outcome of the run.
     pub fn on_deprecation(mut self, hook: impl Fn(&Issue) + Send + Sync + 'static) -> Self {
         self.on_deprecation = Some(Box::new(hook));
         self

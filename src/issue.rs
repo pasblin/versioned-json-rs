@@ -25,7 +25,7 @@ impl fmt::Display for Severity {
     }
 }
 
-/// Pipeline stage whose validation produced an [`Issue`].
+/// Pipeline stage that produced an [`Issue`]: a validation or a deprecation walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
@@ -79,7 +79,8 @@ pub struct Issue {
     /// Optional structured payload for tooling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Map<String, Value>>,
-    /// Validation stage that produced the issue; set by the registry on validator issues only.
+    /// Pipeline stage that produced the issue; set by the registry on validator issues,
+    /// deprecation warnings and the output version check, never on version detection issues.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<Stage>,
 }
