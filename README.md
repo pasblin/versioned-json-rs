@@ -359,6 +359,10 @@ By default the registry reads the top-level `"version"` field. Three builder opt
   with `UNKNOWN_VERSION`.
 - `None`: the registry falls back to `assume_version`, otherwise reports `MISSING_VERSION`.
 - The function must be pure: the same input gives the same output, without side effects.
+- It is also called on the migrated output, which must declare the latest version, so it has to
+  read the document. A version known only from outside (a file name, an HTTP header) works as a
+  fallback, such as `read_version(doc).or(external)`, never on its own: an external-only resolver
+  makes every migrated run fail with `MIGRATION_OUTPUT_INVALID`.
 
 `assume_version` must be registered and not newer than the latest version, which `build()`
 checks. Bump it whenever you raise `latest`, and always write the version explicitly in new

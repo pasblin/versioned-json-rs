@@ -106,6 +106,12 @@ impl<V: Version> RegistryBuilder<V> {
     /// the document is rejected with `MISSING_VERSION`. A value that is not a valid version is
     /// rejected with `UNKNOWN_VERSION`. The function must be pure.
     ///
+    /// The resolver is also called on the migrated output, which must declare the latest
+    /// version, so it has to read the document. A version known only from outside (a file name,
+    /// an HTTP header) works as a fallback, such as `read_version(doc).or(external)`, never on
+    /// its own: an external-only resolver makes every migrated run fail with
+    /// `MIGRATION_OUTPUT_INVALID`.
+    ///
     /// # Examples
     ///
     /// ```
