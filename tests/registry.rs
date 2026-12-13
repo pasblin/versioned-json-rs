@@ -628,6 +628,26 @@ fn captures_migration_failures_as_errors() {
 }
 
 #[test]
+fn caps_a_long_migration_failure_cause() {
+    let long_message = "x".repeat(20_000);
+    let registry = Registry::builder()
+        .schema(pass_through(1))
+        .schema(pass_through(2))
+        .migration(Migration::new(1, 2, move |_| {
+            Err(long_message.clone().into())
+        }))
+        .build()
+        .unwrap();
+    let error = process_err(&registry, json!({ "version": 1 }));
+    let cause = meta_of(&error.errors[0])["cause"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(cause.chars().count(), 10_001);
+    assert_eq!(cause, format!("{}…", "x".repeat(10_000)));
+}
+
+#[test]
 fn reports_a_validation_failure_even_when_a_validator_returns_no_errors() {
     let registry = Registry::builder()
         .schema(Schema::new(
