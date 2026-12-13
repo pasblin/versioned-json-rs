@@ -21,6 +21,7 @@ pub use fn_validator::{FnValidator, from_fn};
 pub use json_schema::{
     InvalidSchemaError, JSONSCHEMA_INVALID, JSONSCHEMA_PREFIX, JsonSchemaValidator,
 };
+pub(crate) use serde_validator::render_path as render_serde_path;
 pub use serde_validator::{SERDE_INVALID, SerdeValidator};
 
 /// Validates raw JSON documents of one version.

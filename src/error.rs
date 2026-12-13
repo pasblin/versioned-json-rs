@@ -3,6 +3,7 @@
 use thiserror::Error;
 
 use crate::codes;
+use crate::deprecation::PathError;
 
 /// Boxed error returned by migrations and other user callbacks.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
@@ -76,6 +77,10 @@ pub enum RegistryError {
         /// Version the chain should reach next.
         to: String,
     },
+
+    /// A deprecated field declares an invalid path.
+    #[error(transparent)]
+    InvalidDeprecationPath(#[from] PathError),
 }
 
 impl RegistryError {

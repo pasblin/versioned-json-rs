@@ -118,7 +118,7 @@ where
     }
 }
 
-fn render_path(path: &serde_path_to_error::Path) -> String {
+pub(crate) fn render_path(path: &serde_path_to_error::Path) -> String {
     use serde_path_to_error::Segment;
 
     let mut rendered = IssuePath::new();
