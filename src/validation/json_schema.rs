@@ -2,12 +2,11 @@
 
 use std::fmt;
 
-use jsonschema::paths::LocationSegment;
 use serde_json::Value;
 
-use super::issue_path::IssuePath;
 use super::{Validation, Validator};
 use crate::Issue;
+use crate::issue_path::IssuePath;
 
 /// Prefix of every issue code reported by [`JsonSchemaValidator`].
 ///
@@ -124,31 +123,34 @@ fn to_issue(error: &jsonschema::ValidationError<'_>, input: &Value) -> Issue {
         .with_meta_entry("schemaPath", error.schema_path().as_str())
 }
 
-/// Renders the instance location by walking `input`: the engine's segments cannot tell the
-/// property `"0"` from the index `0`, but the document can.
+/// Renders the instance location by walking `input`: a JSON pointer cannot tell the property
+/// `"0"` from the index `0`, but the document can. The pointer is split here instead of through
+/// the engine's segment iterator, which drops the empty key.
 fn render_path(location: &jsonschema::paths::Location, input: &Value) -> String {
     let mut rendered = IssuePath::new();
     let mut current = Some(input);
-    for segment in location.segments() {
-        match (current, segment) {
-            (Some(Value::Array(items)), LocationSegment::Index(index)) => {
+    // The pointer of the whole document is empty; every other pointer starts with `/`.
+    for raw in location.as_str().split('/').skip(1) {
+        let segment = raw.replace("~1", "/").replace("~0", "~");
+        let index = segment.parse::<usize>().ok();
+        current = match (current, index) {
+            (Some(Value::Array(items)), Some(index)) => {
                 rendered.push_index(index);
-                current = items.get(index);
+                items.get(index)
             }
-            (Some(Value::Object(map)), segment) => {
-                let key = segment.to_string();
-                current = map.get(&key);
-                rendered.push_key(&key);
+            (Some(Value::Object(map)), _) => {
+                rendered.push_key(&segment);
+                map.get(&segment)
             }
-            (_, LocationSegment::Index(index)) => {
+            (_, Some(index)) => {
                 rendered.push_index(index);
-                current = None;
+                None
             }
-            (_, segment) => {
-                rendered.push_key(&segment.to_string());
-                current = None;
+            (_, None) => {
+                rendered.push_key(&segment);
+                None
             }
-        }
+        };
     }
     rendered.into_string()
 }

@@ -30,6 +30,16 @@ pub const GARDE_INVALID: &str = "GARDE_INVALID";
 ///    crate's format (`items[1].name`; empty for the whole document). The order of the issues
 ///    follows the garde report and is not part of the contract.
 ///
+/// # Path format
+///
+/// Structural (serde) issues render their path through the crate's shared path formatter, so a
+/// key such as `a.b` or `*` appears quoted (`["a.b"]`). Rule violations are different: garde 0.22
+/// only exposes the components of its paths through a `#[doc(hidden)]` method (and a serde
+/// implementation behind a `garde` feature this crate does not enable), so their path is garde's
+/// own [`Display`](std::fmt::Display) rendering. It matches the crate's format for ordinary keys
+/// and indices (`items[1].name`, `[0].name` for a top-level sequence) but **does not quote**
+/// keys that contain `.`, `[`, `]` or `"`, are empty, are `*` or have surrounding whitespace.
+///
 /// So this validator reports every rule violation at once, but only after the document
 /// deserializes: a type error hides the rule violations until it is fixed.
 ///
@@ -150,8 +160,9 @@ where
             let errors: Vec<Issue> = report
                 .iter()
                 .map(|(path, error)| {
-                    // `Path`'s `Display` is garde's public rendering and already has the
-                    // crate's shape (`items[1].name`, `[0].name` for a top-level sequence).
+                    // `Path`'s `Display` is garde's only public rendering and has the crate's
+                    // shape for ordinary keys (`items[1].name`, `[0].name` for a top-level
+                    // sequence) but no quoting; see "Path format" in the type docs.
                     Issue::error(GARDE_INVALID, error.message()).with_path(path.to_string())
                 })
                 .collect();

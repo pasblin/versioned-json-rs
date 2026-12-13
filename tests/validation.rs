@@ -393,6 +393,66 @@ fn serde_validator_renders_map_keys_and_sequence_indices() {
     assert_eq!(errors[0].path, "by_name.b[1]");
 }
 
+/// Every key that the shared path formatter must quote, plus keys it must leave bare, with the
+/// path it renders for `{ key: <bad value> }` nested under `outer`.
+const PATH_KEY_CASES: [(&str, &str); 14] = [
+    ("", "outer[\"\"]"),
+    ("*", "outer[\"*\"]"),
+    ("a.b", "outer[\"a.b\"]"),
+    ("a[b", "outer[\"a[b\"]"),
+    ("a]b", "outer[\"a]b\"]"),
+    ("a\"b", "outer[\"a\\\"b\"]"),
+    (" lead", "outer[\" lead\"]"),
+    ("trail ", "outer[\"trail \"]"),
+    ("\ttab", "outer[\"\\ttab\"]"),
+    ("plain", "outer.plain"),
+    ("first name", "outer.first name"),
+    ("a*", "outer.a*"),
+    ("0", "outer.0"),
+    ("ключ", "outer.ключ"),
+];
+
+#[test]
+fn serde_validator_quotes_keys_with_the_shared_path_formatter() {
+    #[derive(Serialize, Deserialize)]
+    struct Doc {
+        outer: std::collections::BTreeMap<String, u8>,
+    }
+    for (key, expected) in PATH_KEY_CASES {
+        let errors = SerdeValidator::<Doc>::new()
+            .validate(&json!({ "outer": { key: 300 } }))
+            .result
+            .unwrap_err();
+        assert_eq!(errors[0].path, expected, "path for key {key:?}");
+    }
+}
+
+#[test]
+fn serde_validator_renders_a_quoted_top_level_key_without_a_leading_dot() {
+    let errors = SerdeValidator::<std::collections::BTreeMap<String, Vec<u8>>>::new()
+        .validate(&json!({ "a.b": [1, 300] }))
+        .result
+        .unwrap_err();
+    assert_eq!(errors[0].path, "[\"a.b\"][1]");
+}
+
+#[test]
+fn serde_validator_renders_paths_exactly_as_before_for_plain_keys() {
+    #[derive(Serialize, Deserialize)]
+    struct Item {
+        flag: bool,
+    }
+    #[derive(Serialize, Deserialize)]
+    struct Doc {
+        items: Vec<Item>,
+    }
+    let errors = SerdeValidator::<Doc>::new()
+        .validate(&json!({ "items": [{ "flag": true }, { "flag": 1 }] }))
+        .result
+        .unwrap_err();
+    assert_eq!(errors[0].path, "items[1].flag");
+}
+
 #[test]
 fn serde_validator_reports_a_reserialization_failure_as_one_issue_with_an_empty_path() {
     use serde::Serializer;
@@ -558,6 +618,36 @@ mod json_schema {
         let mut paths: Vec<_> = errors.iter().map(|e| e.path.as_str()).collect();
         paths.sort_unstable();
         assert_eq!(paths, ["0", "list[1]"]);
+    }
+
+    #[test]
+    fn json_schema_validator_quotes_keys_with_the_shared_path_formatter() {
+        let validator = JsonSchemaValidator::new(&json!({
+            "properties": {
+                "outer": { "additionalProperties": { "type": "string" } }
+            }
+        }))
+        .unwrap();
+        for (key, expected) in super::PATH_KEY_CASES {
+            let errors = validator
+                .validate(&json!({ "outer": { key: 1 } }))
+                .result
+                .unwrap_err();
+            assert_eq!(errors[0].path, expected, "path for key {key:?}");
+        }
+    }
+
+    #[test]
+    fn json_schema_validator_renders_quoted_keys_next_to_indices() {
+        let validator = JsonSchemaValidator::new(&json!({
+            "additionalProperties": { "items": { "type": "string" } }
+        }))
+        .unwrap();
+        let errors = validator
+            .validate(&json!({ "a.b": ["x", 2] }))
+            .result
+            .unwrap_err();
+        assert_eq!(errors[0].path, "[\"a.b\"][1]");
     }
 
     #[test]

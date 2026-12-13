@@ -79,6 +79,7 @@ pub mod codes;
 pub mod deprecation;
 mod error;
 mod issue;
+mod issue_path;
 pub mod migration;
 pub mod registry;
 mod schema;

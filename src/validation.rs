@@ -6,7 +6,6 @@
 mod fn_validator;
 #[cfg(feature = "garde")]
 mod garde_validator;
-mod issue_path;
 #[cfg(feature = "jsonschema")]
 mod json_schema;
 mod serde_validator;

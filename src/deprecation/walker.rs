@@ -11,7 +11,8 @@ use super::field::DeprecatedField;
 /// Fields are visited in declaration order and, within a field, hits come in document order.
 /// Each warning is a [`Severity::Warning`](crate::Severity::Warning) issue with the code
 /// [`codes::DEPRECATED_FIELD`], the concrete hit path (wildcards expanded, such as
-/// `items[1].flag`) as its `path`, and no stage. Its `meta` carries `declaredPath` and
+/// `items[1].flag`, or `items[1]["a.b"]` for a key that needs quoting) as its `path`, and no
+/// stage. Its `meta` carries `declaredPath` and
 /// `sinceVersion`, plus `plannedRemovalVersion`, `replacement` and `reason` when set; versions
 /// are rendered with [`Version::to_json`] there and with [`Display`](std::fmt::Display) in the
 /// message.

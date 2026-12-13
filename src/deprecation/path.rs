@@ -6,6 +6,8 @@ use std::str::FromStr;
 use serde_json::Value;
 use thiserror::Error;
 
+use crate::issue_path::{IssuePath, quote_key};
+
 /// One step of a [`DeprecationPath`].
 ///
 /// # Examples
@@ -29,7 +31,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PathSegment {
-    /// An object key, as in `items` or `.sub`.
+    /// An object key, as in `items`, `.sub` or the quoted `["a.b"]`.
     Key(String),
     /// A fixed array position, as in `[0]`.
     Index(usize),
@@ -90,7 +92,7 @@ impl PathError {
 ///
 /// The [`Display`](fmt::Display) output and [`as_str`](Self::as_str) are the declared text, so a
 /// path round-trips through parsing unchanged. See the [module docs](crate::deprecation) for the
-/// grammar.
+/// grammar, including quoted keys such as `["a.b"]` for keys that contain separators.
 ///
 /// # Examples
 ///
@@ -107,6 +109,11 @@ impl PathError {
 /// assert_eq!(hits.len(), 1);
 /// assert_eq!(hits[0].path, "items[0].flag");
 /// assert_eq!(hits[0].value, &json!(true));
+///
+/// // Quoted keys address keys the bare syntax cannot; hits render them the same way.
+/// let doc = json!({ "a.b": [{ "*": 1 }] });
+/// let hits = DeprecationPath::parse("[\"a.b\"][0][\"*\"]")?.find(&doc);
+/// assert_eq!(hits[0].path, "[\"a.b\"][0][\"*\"]");
 /// # Ok(())
 /// # }
 /// ```
@@ -135,7 +142,9 @@ pub struct DeprecationPath {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct PathHit<'a> {
-    /// Concrete path with no wildcards, such as `parents[0].children[1].oldId`.
+    /// Concrete path with no wildcards, such as `parents[0].children[1].oldId`, rendered with the
+    /// crate's one path format: a key that is empty, `*`, contains `.`, `[`, `]` or `"`, or has
+    /// leading or trailing whitespace appears quoted, as in `items[0]["a.b"]`.
     pub path: String,
     /// The value at that path.
     pub value: &'a Value,
@@ -149,7 +158,10 @@ impl DeprecationPath {
     /// Returns a [`PathError`] naming the byte position and the reason when `text` does not fit
     /// the grammar: it is empty, starts or ends with `.`, has `..` or a bracket right after a
     /// `.`, has an unterminated `[` or an unmatched `]`, or has an index that is empty, not a
-    /// canonical non-negative integer (or `*`), or too large.
+    /// canonical non-negative integer (or `*`), or too large. A key right after `]` without a
+    /// `.` (`a[0]b`), a bare key with leading or trailing whitespace, a bare `*` key and a
+    /// malformed quoted key (unterminated or invalid string literal, missing `]` after it) are
+    /// rejected too.
     ///
     /// # Examples
     ///
@@ -159,6 +171,10 @@ impl DeprecationPath {
     /// assert!(DeprecationPath::parse("items[0].sub.flag").is_ok());
     /// assert!(DeprecationPath::parse("items[01]").is_err());
     /// assert!(DeprecationPath::parse("").is_err());
+    ///
+    /// // A key with a dot needs the quoted form; a bare `*` is not a key.
+    /// assert!(DeprecationPath::parse("[\"a.b\"].c").is_ok());
+    /// assert!(DeprecationPath::parse("a.*").is_err());
     /// ```
     pub fn parse(text: &str) -> Result<Self, PathError> {
         Ok(Self {
@@ -203,7 +219,7 @@ impl DeprecationPath {
     #[must_use]
     pub fn find<'a>(&self, doc: &'a Value) -> Vec<PathHit<'a>> {
         let mut hits = Vec::new();
-        walk(doc, &self.segments, "", &mut hits);
+        walk(doc, &self.segments, &IssuePath::new(), &mut hits);
         hits
     }
 }
@@ -232,6 +248,8 @@ fn parse_segments(path: &str) -> Result<Vec<PathSegment>, PathError> {
 
     let mut segments = Vec::new();
     let mut offset = 0;
+    // A key may follow `.` or start the path, never a `]` directly.
+    let mut after_bracket = false;
     while let Some(rest) = path.get(offset..).filter(|rest| !rest.is_empty()) {
         match rest.as_bytes().first() {
             Some(b'.') => {
@@ -239,6 +257,7 @@ fn parse_segments(path: &str) -> Result<Vec<PathSegment>, PathError> {
                     return Err(PathError::new(path, offset, "unexpected leading \".\""));
                 }
                 offset += 1;
+                after_bracket = false;
                 match path.as_bytes().get(offset) {
                     None => return Err(PathError::new(path, offset, "trailing \".\"")),
                     Some(b'.' | b'[' | b']') => {
@@ -251,11 +270,20 @@ fn parse_segments(path: &str) -> Result<Vec<PathSegment>, PathError> {
                 let (segment, consumed) = parse_bracket(path, offset, rest)?;
                 segments.push(segment);
                 offset += consumed;
+                after_bracket = true;
             }
             Some(b']') => return Err(PathError::new(path, offset, "unmatched \"]\"")),
             _ => {
+                if after_bracket {
+                    return Err(PathError::new(
+                        path,
+                        offset,
+                        "expected \".\" before a key after \"]\"",
+                    ));
+                }
                 let end = rest.find(SEPARATORS).unwrap_or(rest.len());
                 let (key, _) = rest.split_at_checked(end).unwrap_or((rest, ""));
+                check_bare_key(path, offset, key)?;
                 segments.push(PathSegment::Key(key.to_owned()));
                 offset += end;
             }
@@ -264,11 +292,43 @@ fn parse_segments(path: &str) -> Result<Vec<PathSegment>, PathError> {
     Ok(segments)
 }
 
+/// Rejects the bare keys that would be ambiguous or invisible: `*` and surrounding whitespace.
+fn check_bare_key(path: &str, offset: usize, key: &str) -> Result<(), PathError> {
+    if key == "*" {
+        return Err(PathError::new(
+            path,
+            offset,
+            "bare \"*\" is not a key; use \"[*]\" for every array element or [\"*\"] for the \
+             literal key \"*\"",
+        ));
+    }
+    let trimmed = key.trim();
+    if trimmed.len() != key.len() {
+        let (position, side) = if key.starts_with(char::is_whitespace) {
+            (offset, "leading")
+        } else {
+            (offset + key.trim_end().len(), "trailing")
+        };
+        return Err(PathError::new(
+            path,
+            position,
+            format!(
+                "key has {side} whitespace; use a quoted key such as [{}]",
+                quote_key(key)
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Parses the `[...]` group at the start of `rest`, which begins at `offset` in `path`.
 ///
 /// Returns the segment and the number of bytes consumed.
 fn parse_bracket(path: &str, offset: usize, rest: &str) -> Result<(PathSegment, usize), PathError> {
     let inside_offset = offset + 1;
+    if rest.as_bytes().get(1) == Some(&b'"') {
+        return parse_quoted_key(path, inside_offset, rest.get(1..).unwrap_or_default());
+    }
     let Some(end) = rest.find(']') else {
         return Err(PathError::new(path, offset, "unterminated \"[\""));
     };
@@ -282,6 +342,70 @@ fn parse_bracket(path: &str, offset: usize, rest: &str) -> Result<(PathSegment, 
         PathSegment::Index(parse_index(path, inside_offset, inside)?)
     };
     Ok((segment, end + 1))
+}
+
+/// Parses `"…"]` (a JSON string literal and its closing bracket) starting at the opening quote,
+/// which sits at `offset` in `path`.
+///
+/// Returns the key and the number of bytes consumed from the `[` before the quote.
+fn parse_quoted_key(
+    path: &str,
+    offset: usize,
+    literal_and_rest: &str,
+) -> Result<(PathSegment, usize), PathError> {
+    let Some(literal_len) = string_literal_len(literal_and_rest) else {
+        return Err(PathError::new(path, offset, "unterminated string literal"));
+    };
+    let literal = literal_and_rest
+        .get(..literal_len)
+        .unwrap_or(literal_and_rest);
+    let key: String = serde_json::from_str(literal).map_err(|error| {
+        let (position, reason) = literal_error(offset, &error);
+        PathError::new(path, position, format!("invalid string literal: {reason}"))
+    })?;
+    let close = offset + literal_len;
+    if path.as_bytes().get(close) != Some(&b']') {
+        return Err(PathError::new(
+            path,
+            close,
+            "expected \"]\" after the quoted key",
+        ));
+    }
+    // The `[` before the quote, the literal and the `]`.
+    Ok((PathSegment::Key(key), literal_len + 2))
+}
+
+/// Byte length of the string literal at the start of `text` (opening and closing quote
+/// included), or `None` if it is never closed. Escapes are skipped, not validated.
+fn string_literal_len(text: &str) -> Option<usize> {
+    let mut escaped = false;
+    for (index, byte) in text.bytes().enumerate().skip(1) {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'"' => return Some(index + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The absolute byte position and the bare message of a string literal decoding error.
+///
+/// `serde_json` reports a 1-based column on the first line; the literal itself is one line
+/// unless it holds a raw line break, which is invalid anyway and points at the literal's start.
+fn literal_error(literal_offset: usize, error: &serde_json::Error) -> (usize, String) {
+    let message = error.to_string();
+    let reason = message
+        .split_once(" at line ")
+        .map_or(message.as_str(), |(reason, _)| reason)
+        .to_owned();
+    let position = if error.line() == 1 {
+        literal_offset + error.column().saturating_sub(1)
+    } else {
+        literal_offset
+    };
+    (position, reason)
 }
 
 /// Accepts only canonical non-negative integers: no sign, no leading zeros except `0` itself,
@@ -301,10 +425,15 @@ fn parse_index(path: &str, position: usize, inside: &str) -> Result<usize, PathE
         .map_err(|_| PathError::new(path, position, format!("index \"{inside}\" is too large")))
 }
 
-fn walk<'a>(doc: &'a Value, segments: &[PathSegment], prefix: &str, out: &mut Vec<PathHit<'a>>) {
+fn walk<'a>(
+    doc: &'a Value,
+    segments: &[PathSegment],
+    prefix: &IssuePath,
+    out: &mut Vec<PathHit<'a>>,
+) {
     let Some((segment, rest)) = segments.split_first() else {
         out.push(PathHit {
-            path: prefix.to_owned(),
+            path: prefix.clone().into_string(),
             value: doc,
         });
         return;
@@ -312,23 +441,24 @@ fn walk<'a>(doc: &'a Value, segments: &[PathSegment], prefix: &str, out: &mut Ve
     match segment {
         PathSegment::Key(name) => {
             if let Some(child) = doc.as_object().and_then(|object| object.get(name)) {
-                let next = if prefix.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{prefix}.{name}")
-                };
+                let mut next = prefix.clone();
+                next.push_key(name);
                 walk(child, rest, &next, out);
             }
         }
         PathSegment::Index(index) => {
             if let Some(child) = doc.as_array().and_then(|array| array.get(*index)) {
-                walk(child, rest, &format!("{prefix}[{index}]"), out);
+                let mut next = prefix.clone();
+                next.push_index(*index);
+                walk(child, rest, &next, out);
             }
         }
         PathSegment::Wildcard => {
             if let Some(array) = doc.as_array() {
                 for (index, child) in array.iter().enumerate() {
-                    walk(child, rest, &format!("{prefix}[{index}]"), out);
+                    let mut next = prefix.clone();
+                    next.push_index(index);
+                    walk(child, rest, &next, out);
                 }
             }
         }

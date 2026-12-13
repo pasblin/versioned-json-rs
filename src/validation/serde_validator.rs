@@ -7,9 +7,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::issue_path::IssuePath;
 use super::{Validation, Validator};
 use crate::Issue;
+use crate::issue_path::IssuePath;
 
 /// Code of every issue reported by [`SerdeValidator`].
 ///

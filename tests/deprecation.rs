@@ -225,12 +225,167 @@ fn keys_may_contain_any_character_outside_the_separators() {
 }
 
 #[test]
-fn a_key_may_directly_follow_an_index() {
-    // Same lenient reading as the TypeScript parser: `a[0]b` is `a`, `[0]`, `b`.
+fn rejects_a_key_right_after_a_closing_bracket() {
+    let error = parse_error("a[0]b");
+    assert_eq!(error.position(), 4);
+    assert_eq!(error.reason(), "expected \".\" before a key after \"]\"");
+    assert_eq!(parse_error("a[*]b").position(), 4);
+    assert_eq!(parse_error("a[\"x\"]b").position(), 6);
+    // A dot or another bracket after `]` stays valid.
+    assert!(DeprecationPath::parse("a[0].b").is_ok());
+    assert!(DeprecationPath::parse("a[0][1]").is_ok());
+}
+
+#[test]
+fn rejects_a_bare_key_with_leading_or_trailing_whitespace() {
+    let cases: &[(&str, usize, &str)] = &[
+        (
+            " items",
+            0,
+            "key has leading whitespace; use a quoted key such as [\" items\"]",
+        ),
+        (
+            "items[*]. name",
+            9,
+            "key has leading whitespace; use a quoted key such as [\" name\"]",
+        ),
+        (
+            "items ",
+            5,
+            "key has trailing whitespace; use a quoted key such as [\"items \"]",
+        ),
+        (
+            "a.b \t.c",
+            3,
+            "key has trailing whitespace; use a quoted key such as [\"b \\t\"]",
+        ),
+        (
+            "   ",
+            0,
+            "key has leading whitespace; use a quoted key such as [\"   \"]",
+        ),
+    ];
+    for &(input, position, reason) in cases {
+        let error = parse_error(input);
+        assert_eq!(error.position(), position, "position of {input:?}");
+        assert_eq!(error.reason(), reason, "reason of {input:?}");
+    }
+}
+
+#[test]
+fn keeps_inner_whitespace_in_bare_keys_valid() {
+    assert_eq!(path("first name").segments(), [key("first name")]);
     assert_eq!(
-        path("a[0]b").segments(),
-        [key("a"), PathSegment::Index(0), key("b")]
+        path("a.first  name[0]").segments(),
+        [key("a"), key("first  name"), PathSegment::Index(0)]
     );
+}
+
+#[test]
+fn rejects_a_bare_star_key_and_suggests_the_bracket_forms() {
+    let reason = "bare \"*\" is not a key; use \"[*]\" for every array element or [\"*\"] for the literal key \"*\"";
+    for (input, position) in [("*", 0), ("a.*.b", 2), ("a.*", 2), ("*.a", 0)] {
+        let error = parse_error(input);
+        assert_eq!(error.position(), position, "position of {input:?}");
+        assert_eq!(error.reason(), reason, "reason of {input:?}");
+    }
+    // Keys that merely contain a star stay valid.
+    assert_eq!(path("a*").segments(), [key("a*")]);
+    assert_eq!(path("**").segments(), [key("**")]);
+}
+
+#[test]
+fn parses_quoted_keys_in_every_position() {
+    assert_eq!(path("[\"a.b\"]").segments(), [key("a.b")]);
+    assert_eq!(path("[\"a.b\"].x").segments(), [key("a.b"), key("x")]);
+    assert_eq!(
+        path("a[\"b.c\"][0]").segments(),
+        [key("a"), key("b.c"), PathSegment::Index(0)]
+    );
+    assert_eq!(
+        path("a.b[\"c\"][*]").segments(),
+        [key("a"), key("b"), key("c"), PathSegment::Wildcard]
+    );
+    assert_eq!(path("[\"*\"]").segments(), [key("*")]);
+    assert_eq!(path("[\"\"]").segments(), [key("")]);
+    assert_eq!(path("[\" padded \"]").segments(), [key(" padded ")]);
+    assert_eq!(path("[\"a]b[c\"]").segments(), [key("a]b[c")]);
+}
+
+#[test]
+fn quoted_keys_decode_json_escapes() {
+    assert_eq!(path(r#"["a\"b"]"#).segments(), [key("a\"b")]);
+    assert_eq!(path(r#"["a\\b"]"#).segments(), [key("a\\b")]);
+    assert_eq!(path(r#"["tab\there"]"#).segments(), [key("tab\there")]);
+    assert_eq!(path(r#"["\u00e9\u0041"]"#).segments(), [key("éA")]);
+    assert_eq!(path(r#"["\ud83d\ude00"]"#).segments(), [key("\u{1F600}")]);
+}
+
+#[test]
+fn quoted_paths_keep_their_declared_text() {
+    let text = r#"a["b.c"][0].d["\u00e9"]"#;
+    let parsed = path(text);
+    assert_eq!(parsed.as_str(), text);
+    assert_eq!(parsed.to_string(), text);
+}
+
+#[test]
+fn rejects_malformed_quoted_keys_with_positions() {
+    let cases: &[(&str, usize, &str)] = &[
+        ("[\"abc", 1, "unterminated string literal"),
+        ("a[\"abc]", 2, "unterminated string literal"),
+        ("a[\"abc\\\"]", 2, "unterminated string literal"),
+        ("[\"a\"", 4, "expected \"]\" after the quoted key"),
+        ("[\"a\"x]", 4, "expected \"]\" after the quoted key"),
+        ("[\"a\" ]", 4, "expected \"]\" after the quoted key"),
+    ];
+    for &(input, position, reason) in cases {
+        let error = parse_error(input);
+        assert_eq!(error.position(), position, "position of {input:?}");
+        assert_eq!(error.reason(), reason, "reason of {input:?}");
+    }
+}
+
+#[test]
+fn rejects_invalid_escapes_in_quoted_keys() {
+    for (input, position) in [(r#"["a\x"]"#, 4), (r#"["\u12"]"#, 6), ("[\"a\nb\"]", 1)] {
+        let error = parse_error(input);
+        assert_eq!(error.path(), input);
+        assert_eq!(error.position(), position, "position of {input:?}");
+        assert!(
+            error.reason().starts_with("invalid string literal: "),
+            "reason of {input:?}: {}",
+            error.reason()
+        );
+        assert!(!error.reason().contains(" at line "), "{}", error.reason());
+    }
+}
+
+#[test]
+fn previously_valid_paths_still_parse_and_render_as_before() {
+    for text in ["a.b", "tags[0]", "items[*].x", "a[*].b[*].c", "a[0][1].b"] {
+        assert_eq!(path(text).as_str(), text);
+    }
+    let doc = json!({
+        "a": { "b": 1 },
+        "tags": ["x"],
+        "items": [{ "x": 1 }, { "x": 2 }],
+        "n": [{ "m": [{ "c": 1 }] }]
+    });
+    assert_eq!(hits(&doc, "a.b"), [("a.b".to_owned(), json!(1))]);
+    assert_eq!(hits(&doc, "tags[0]"), [("tags[0]".to_owned(), json!("x"))]);
+    assert_eq!(
+        hits(&doc, "items[*].x"),
+        [
+            ("items[0].x".to_owned(), json!(1)),
+            ("items[1].x".to_owned(), json!(2))
+        ]
+    );
+    assert_eq!(
+        hits(&doc, "n[*].m[*].c"),
+        [("n[0].m[0].c".to_owned(), json!(1))]
+    );
+    assert_eq!(hits(&json!([{ "a": 1 }]), "[0].a")[0].0, "[0].a");
 }
 
 #[test]
@@ -348,6 +503,110 @@ fn a_root_array_can_be_walked_with_a_leading_index() {
             ("[1].a".to_owned(), json!(2))
         ]
     );
+}
+
+#[test]
+fn quoted_keys_address_keys_that_the_bare_syntax_cannot() {
+    let doc = json!({
+        "a.b": 1,
+        "*": 2,
+        "": 3,
+        "q\"uote": 4,
+        "back\\slash": 5,
+        "a": { "b": [ { "c.d": 6 } ] },
+        "x": 7
+    });
+    let found = |text: &str| hits(&doc, text);
+    assert_eq!(found("[\"a.b\"]"), [("[\"a.b\"]".to_owned(), json!(1))]);
+    assert_eq!(found("[\"*\"]"), [("[\"*\"]".to_owned(), json!(2))]);
+    assert_eq!(found("[\"\"]"), [("[\"\"]".to_owned(), json!(3))]);
+    assert_eq!(
+        found(r#"["q\"uote"]"#),
+        [(r#"["q\"uote"]"#.to_owned(), json!(4))]
+    );
+    assert_eq!(
+        found(r#"["back\\slash"]"#),
+        [("back\\slash".to_owned(), json!(5))]
+    );
+    assert_eq!(
+        found("a.b[*][\"c.d\"]"),
+        [("a.b[0][\"c.d\"]".to_owned(), json!(6))]
+    );
+    // A backslash alone does not force quoting in the rendered path.
+    // A quoted key that needs no quoting renders bare, with the usual dot joining.
+    assert_eq!(found("[\"x\"]"), [("x".to_owned(), json!(7))]);
+    // A quoted key is a key, never a wildcard.
+    assert!(hits(&json!({ "a": [1, 2] }), "a[\"*\"]").is_empty());
+}
+
+#[test]
+fn rendered_hit_paths_quote_a_key_if_and_only_if_it_needs_it() {
+    let keys = [
+        ("", true),
+        ("*", true),
+        ("a.b", true),
+        ("a[b", true),
+        ("a]b", true),
+        ("a\"b", true),
+        (" lead", true),
+        ("trail ", true),
+        ("\ttab", true),
+        ("plain", false),
+        ("first name", false),
+        ("a*", false),
+        ("ключ", false),
+    ];
+    for (name, quoted) in keys {
+        let doc = json!({ "outer": { name: 1 } });
+        let declared = format!("outer[{}]", serde_json::to_string(name).unwrap_or_default());
+        let found = hits(&doc, &declared);
+        assert_eq!(found.len(), 1, "hit for {name:?}");
+        let expected = if quoted {
+            format!("outer[{}]", serde_json::to_string(name).unwrap_or_default())
+        } else {
+            format!("outer.{name}")
+        };
+        assert_eq!(found[0].0, expected, "rendering of {name:?}");
+    }
+}
+
+#[test]
+fn rendered_hit_paths_never_put_a_dot_before_a_quoted_key_or_an_index() {
+    let doc = json!({ "a": [{ "b.c": { "d": [1] } }] });
+    assert_eq!(
+        hits(&doc, "a[0][\"b.c\"].d[0]"),
+        [("a[0][\"b.c\"].d[0]".to_owned(), json!(1))]
+    );
+    // The first segment is quoted without a leading dot either.
+    let doc = json!({ "a.b": { "c": 1 } });
+    assert_eq!(hits(&doc, "[\"a.b\"].c")[0].0, "[\"a.b\"].c");
+}
+
+#[test]
+fn a_wildcard_matches_arrays_only() {
+    let doc = json!({ "a": { "0": 1, "1": 2 }, "b": "text", "c": null });
+    assert!(hits(&doc, "a[*]").is_empty());
+    assert!(hits(&doc, "b[*]").is_empty());
+    assert!(hits(&doc, "c[*]").is_empty());
+}
+
+#[test]
+fn a_key_present_with_null_counts_as_present_through_quoted_keys_too() {
+    let doc = json!({ "a.b": null, "plain": null });
+    assert_eq!(
+        hits(&doc, "[\"a.b\"]"),
+        [("[\"a.b\"]".to_owned(), Value::Null)]
+    );
+    assert_eq!(hits(&doc, "plain"), [("plain".to_owned(), Value::Null)]);
+    let fields = [field("[\"a.b\"]", 1_u64)];
+    let warnings = collect_deprecation_warnings(&doc, &fields);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].path, "[\"a.b\"]");
+    let meta = warnings[0]
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get("declaredPath"));
+    assert_eq!(meta, Some(&json!("[\"a.b\"]")));
 }
 
 #[test]
