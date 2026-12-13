@@ -402,7 +402,9 @@ fn deprecation_warnings_match_the_typescript_message_and_meta_byte_for_byte() {
                     "plannedRemovalVersion": 6,
                     "replacement": "steps[*].timing.range.min",
                     "reason": "flattened range fields will be grouped under a single object"
-                }
+                },
+                // Deprecation warnings carry the stage of their walk (TS review fixes).
+                "stage": "migrated"
             },
             {
                 "severity": "warning",
@@ -414,16 +416,17 @@ fn deprecation_warnings_match_the_typescript_message_and_meta_byte_for_byte() {
                     "declaredPath": "steps[*].timing.maxMinutes",
                     "sinceVersion": 4,
                     "plannedRemovalVersion": 6
-                }
+                },
+                "stage": "migrated"
             }
         ])
     );
-    // Deprecation warnings carry no stage, as in the TypeScript library.
+    // The v3 fixture migrates to v4, so both warnings come from the latest-schema walk.
     assert!(
         result
             .warnings
             .iter()
-            .all(|warning| warning.stage.is_none())
+            .all(|warning| warning.stage == Some(Stage::Migrated))
     );
 }
 

@@ -367,8 +367,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .schema(Schema::new(1_u64, accept()))
         .schema(Schema::new(2, accept()))
         .schema(Schema::new(3, accept()))
-        .migration(versioned_json::Migration::new(1, 2, |doc: Value| Ok(doc)))
-        .migration(versioned_json::Migration::new(2, 3, |doc: Value| Ok(doc)))
+        // Each migration leaves the shape of its target era; the last one sets the marker,
+        // which the resolver must find in the migrated output.
+        .migration(versioned_json::Migration::new(1, 2, |mut doc: Value| {
+            doc["language"] = json!("en");
+            Ok(doc)
+        }))
+        .migration(versioned_json::Migration::new(2, 3, |mut doc: Value| {
+            doc["_schemaVersion"] = json!(3);
+            Ok(doc)
+        }))
         .resolve_version(|doc| {
             let object = doc.as_object()?;
             match object.get("_schemaVersion") {

@@ -1,8 +1,10 @@
 //! The steps of a registry run. [`Registry::process`] orchestrates them in order.
 
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
 
-use super::Registry;
+use super::{ProcessError, ProcessMeta, Registry};
 use crate::deprecation::collect_deprecation_warnings;
 use crate::migration::{AppliedMigration, MigrateError};
 use crate::{Issue, Schema, Stage, Validation, Version, codes};
@@ -106,20 +108,59 @@ impl<V: Version> Registry<V> {
         })
     }
 
-    /// Walks the deprecations of `schema` on `doc`, notifying the deprecation hook.
+    /// Walks the deprecations of `schema` on `doc`, stamping `stage` and skipping the concrete
+    /// paths in `already_reported`; notifies the deprecation hook of every reported warning.
     pub(super) fn report_deprecations(
         &self,
         schema: &Schema<V>,
         doc: &Value,
-        warnings: &mut Vec<Issue>,
-    ) {
-        let found = collect_deprecation_warnings(doc, schema.deprecated());
+        stage: Stage,
+        already_reported: &HashSet<String>,
+    ) -> Vec<Issue> {
+        let found: Vec<Issue> = collect_deprecation_warnings(doc, schema.deprecated())
+            .into_iter()
+            .filter(|warning| !already_reported.contains(&warning.path))
+            .map(|warning| warning.with_stage(stage))
+            .collect();
         if let Some(hook) = &self.on_deprecation {
             for issue in &found {
                 hook(issue);
             }
         }
-        warnings.extend(found);
+        found
+    }
+
+    /// The migrated output must declare the latest version, detected like the input's version
+    /// (resolver, else version field) but never falling back to the assumed version.
+    pub(super) fn check_output_version(&self, output: &Value) -> Result<(), Box<Issue>> {
+        let declared = match &self.resolve_version {
+            Some(resolve) => resolve(output),
+            None => output
+                .as_object()
+                .and_then(|object| object.get(&self.version_field))
+                .cloned(),
+        };
+        let latest = self.latest();
+        if declared.as_ref().and_then(V::from_json).as_ref() == Some(latest) {
+            return Ok(());
+        }
+        let expected = latest.to_json();
+        let message = match &declared {
+            Some(actual) => format!(
+                "Migrated output declares version {actual}; expected latest version {expected}. \
+                 The migration chain must set the version."
+            ),
+            None => format!(
+                "Migrated output declares no version; expected latest version {expected}. The \
+                 migration chain must set the version."
+            ),
+        };
+        Err(Box::new(
+            Issue::error(codes::MIGRATION_OUTPUT_INVALID, message)
+                .with_stage(Stage::Migrated)
+                .with_meta_entry("expected", expected)
+                .with_meta_entry("actual", declared.unwrap_or(Value::Null)),
+        ))
     }
 
     /// Notifies the migration hook of every applied step, in order.
@@ -154,13 +195,50 @@ pub(super) fn validate_at_stage<V: Version>(
             errors.push(
                 Issue::error(
                     codes::VALIDATION_FAILED,
-                    "The validator rejected the document without reporting any issue.",
+                    "Validator returned ok: false without any issues.",
                 )
                 .with_stage(stage),
             );
         }
         errors
     })
+}
+
+/// Builds the error of a failed latest-schema validation.
+///
+/// Without migrations the errors stand as they are. After migrations, a lenient run (`raw_input`
+/// is the unvalidated input, kept only when `strict_source` is off) first validates the input
+/// against its `source` schema: when that fails too, the input is blamed with those source-stage
+/// errors and their warnings are appended. Otherwise the migration is blamed with a leading
+/// `MIGRATION_OUTPUT_INVALID` issue, and the source validator's warnings are discarded.
+pub(super) fn blame_latest_failure<V: Version>(
+    source: &Schema<V>,
+    raw_input: Option<Value>,
+    mut errors: Vec<Issue>,
+    mut warnings: Vec<Issue>,
+    meta: ProcessMeta<V>,
+) -> ProcessError<V> {
+    if meta.applied_migrations.is_empty() {
+        return ProcessError::new(errors, warnings, meta.into());
+    }
+    if let Some(raw_input) = raw_input {
+        let mut source_warnings = Vec::new();
+        if let Err(source_errors) =
+            validate_at_stage(source, &raw_input, Stage::Source, &mut source_warnings)
+        {
+            warnings.extend(source_warnings);
+            return ProcessError::new(source_errors, warnings, meta.into());
+        }
+    }
+    errors.insert(
+        0,
+        migration_output_invalid(
+            &meta.detected_version,
+            &meta.target_version,
+            &meta.applied_migrations,
+        ),
+    );
+    ProcessError::new(errors, warnings, meta.into())
 }
 
 /// The issue reported when a migration step fails.
