@@ -84,6 +84,19 @@ pub enum RegistryError {
         to: String,
     },
 
+    /// A migration starts or ends at a version that has no registered schema.
+    #[error(
+        "migration from version {from} to {to} uses version {version}, which has no registered schema"
+    )]
+    MigrationVersionNotRegistered {
+        /// Source version of the migration.
+        from: String,
+        /// Target version of the migration.
+        to: String,
+        /// The endpoint without a schema.
+        version: String,
+    },
+
     /// The migrations do not form a contiguous chain from the minimum supported version to the
     /// latest one.
     #[error("missing migration from version {from} to {to}")]

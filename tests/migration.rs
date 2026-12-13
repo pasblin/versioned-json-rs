@@ -249,6 +249,19 @@ fn migrate_reports_a_gap_when_the_chain_overshoots_the_target() {
 }
 
 #[test]
+fn migrate_detects_an_overshoot_before_running_the_step() {
+    let overshooting = Migration::new(1_u64, 3, |_doc: Value| -> Result<Value, BoxError> {
+        Err("the overshooting step must not run".into())
+    });
+    let migrator = Migrator::new(vec![overshooting]).expect("builds");
+    let err = migrator.migrate(json!({}), &1, &2).expect_err("overshoot");
+    assert!(
+        matches!(err, MigrateError::Gap { from: 1, to: 2 }),
+        "{err:?}"
+    );
+}
+
+#[test]
 fn migrate_rejects_a_backwards_request() {
     let migrator = Migrator::new(vec![identity(1, 2)]).expect("builds");
     let err = migrator.migrate(json!({}), &3, &1).expect_err("backwards");

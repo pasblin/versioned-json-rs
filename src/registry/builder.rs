@@ -152,9 +152,9 @@ impl<V: Version> RegistryBuilder<V> {
     /// Returns a [`RegistryError`] when no schema is registered, two schemas or two migrations
     /// share a version, the latest, minimum supported or assumed version has no schema, the
     /// minimum supported or assumed version is newer than the latest, a migration does not move
-    /// forward, or the migrations do not form a contiguous chain from the minimum supported
-    /// version to the latest one. An assumed version older than the minimum supported version
-    /// is accepted: it retires unversioned documents.
+    /// forward or starts or ends at a version without a schema, or the migrations do not form a
+    /// contiguous chain from the minimum supported version to the latest one. An assumed version
+    /// older than the minimum supported version is accepted: it retires unversioned documents.
     pub fn build(self) -> Result<Registry<V>, RegistryError> {
         let mut schemas = BTreeMap::new();
         for schema in self.schemas {
@@ -213,6 +213,7 @@ impl<V: Version> RegistryBuilder<V> {
             }
         }
 
+        check_migration_endpoints(&self.migrations, &schemas, &latest)?;
         let migrator = Migrator::new(self.migrations)?;
         check_contiguous_chain(&schemas, &migrator, &min_supported_version, &latest)?;
 
@@ -233,6 +234,28 @@ impl<V: Version> RegistryBuilder<V> {
 
 /// Every registered version from `min_supported` to `latest` must have a migration to the next
 /// registered version.
+/// Rejects a migration whose source or target version has no registered schema.
+fn check_migration_endpoints<V: Version>(
+    migrations: &[Migration<V>],
+    other_schemas: &BTreeMap<V, Schema<V>>,
+    latest: &V,
+) -> Result<(), RegistryError> {
+    let is_registered = |version: &V| version == latest || other_schemas.contains_key(version);
+    for migration in migrations {
+        let unregistered = [migration.from(), migration.to()]
+            .into_iter()
+            .find(|version| !is_registered(version));
+        if let Some(version) = unregistered {
+            return Err(RegistryError::MigrationVersionNotRegistered {
+                from: migration.from().to_string(),
+                to: migration.to().to_string(),
+                version: version.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn check_contiguous_chain<V: Version>(
     other_schemas: &BTreeMap<V, Schema<V>>,
     migrator: &Migrator<V>,

@@ -123,18 +123,19 @@ impl<V: Version> Migrator<V> {
                     to: to.clone(),
                 });
             };
-            data = step.apply(data).map_err(|source| MigrateError::Failed {
-                from: step.from().clone(),
-                to: step.to().clone(),
-                source,
-            })?;
             if step.to() > to {
-                // The chain points beyond the target without stopping at it.
+                // The chain points beyond the target without stopping at it; detect it before
+                // running the step, so an overshooting step never runs.
                 return Err(MigrateError::Gap {
                     from: step.from().clone(),
                     to: to.clone(),
                 });
             }
+            data = step.apply(data).map_err(|source| MigrateError::Failed {
+                from: step.from().clone(),
+                to: step.to().clone(),
+                source,
+            })?;
             applied.push(AppliedMigration::new(
                 step.from().clone(),
                 step.to().clone(),

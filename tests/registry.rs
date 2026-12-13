@@ -945,3 +945,52 @@ fn accepts_an_assumed_version_below_the_minimum_supported_version() {
     let error = process_err(&registry, json!({ "title": "t" }));
     assert_eq!(codes_of(&error.errors), [codes::UNSUPPORTED_LEGACY_VERSION]);
 }
+
+// ---------------------------------------------------------------------------
+// Migration endpoints must be registered schema versions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rejects_a_migration_to_a_version_without_schema() {
+    let error = builder()
+        .migration(Migration::new(3, 4, Ok))
+        .build()
+        .unwrap_err();
+    assert_eq!(
+        error,
+        RegistryError::MigrationVersionNotRegistered {
+            from: "3".to_owned(),
+            to: "4".to_owned(),
+            version: "4".to_owned()
+        }
+    );
+    assert_eq!(error.code(), codes::INVALID_REGISTRY);
+    assert_eq!(
+        error.to_string(),
+        "migration from version 3 to 4 uses version 4, which has no registered schema"
+    );
+}
+
+#[test]
+fn rejects_a_migration_from_a_version_without_schema() {
+    let error = builder()
+        .migration(Migration::new(0, 1, Ok))
+        .build()
+        .unwrap_err();
+    assert_eq!(
+        error,
+        RegistryError::MigrationVersionNotRegistered {
+            from: "0".to_owned(),
+            to: "1".to_owned(),
+            version: "0".to_owned()
+        }
+    );
+    assert_eq!(error.code(), codes::INVALID_REGISTRY);
+}
+
+#[test]
+fn accepts_migrations_between_registered_versions_below_the_minimum() {
+    // Retired versions keep their schemas, so their migrations stay legitimate.
+    let registry = builder().min_supported_version(2).build();
+    assert!(registry.is_ok(), "{registry:?}");
+}
