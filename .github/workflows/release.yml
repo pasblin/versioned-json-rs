@@ -1,0 +1,69 @@
+# Release automation with release-plz: https://release-plz.dev
+#
+# - `release-pr` opens or updates a PR that bumps the version and the changelog.
+# - `release` publishes to crates.io, tags and creates the GitHub release when
+#   that PR is merged (release_always = false in release-plz.toml).
+#
+# Publishing uses crates.io trusted publishing: release-plz exchanges the job's
+# OIDC token for a short-lived crates.io token, so no registry secret is stored.
+#
+# Both jobs are skipped until the repository variable RELEASE_PLZ_ENABLED is
+# "true". Before enabling it:
+#   1. Publish the first version by hand (crates.io cannot trusted-publish a new crate).
+#   2. Add this repository and workflow as a trusted publisher on crates.io.
+#   3. Allow GitHub Actions to create pull requests in the repository settings.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  release:
+    name: Release
+    if: vars.RELEASE_PLZ_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      # Push tags and create GitHub releases.
+      contents: write
+      # Detect the release PR behind the commit being released.
+      pull-requests: read
+      # Exchange the OIDC token for a crates.io token (trusted publishing).
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  release-pr:
+    name: Release PR
+    if: vars.RELEASE_PLZ_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      # Push the release PR branch.
+      contents: write
+      # Open and update the release PR.
+      pull-requests: write
+    concurrency:
+      group: release-plz-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: release-plz/action@v0.5
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
